@@ -17,6 +17,9 @@ public sealed class JobIngestService(PrintHistoryDbContext db, TimeProvider cloc
 {
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly TimeSpan MaxClockSkew = TimeSpan.FromDays(1);
+    // Keeps day arithmetic in the stats queries well inside what datetime2 can hold.
+    private static readonly DateTime EarliestSubmittedAt = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private const int PrinterAttempts = 4;
 
     public async Task<IngestResult> IngestAsync(CreateJobRequest request, CancellationToken ct)
     {
@@ -25,9 +28,19 @@ public sealed class JobIngestService(PrintHistoryDbContext db, TimeProvider cloc
         if (submittedAt > now + MaxClockSkew)
             throw new IngestValidationException(nameof(request.SubmittedAt), "SubmittedAt is in the future.");
 
+        if (submittedAt < EarliestSubmittedAt)
+            throw new IngestValidationException(nameof(request.SubmittedAt), "SubmittedAt is too far in the past.");
+
         for (var i = 0; i < request.Labels.Count; i++)
         {
-            var png = request.Labels[i].ThumbnailPng;
+            var label = request.Labels[i];
+            if (label is null)
+                throw new IngestValidationException($"Labels[{i}]", "A label is missing.");
+            if (!Enum.IsDefined(label.Status))
+                throw new IngestValidationException($"Labels[{i}].Status", "Unknown status.");
+            if (!Enum.IsDefined(label.Kind))
+                throw new IngestValidationException($"Labels[{i}].Kind", "Unknown kind.");
+            var png = label.ThumbnailPng;
             if (png is { Length: > 0 } && !png.AsSpan().StartsWith(PngSignature))
                 throw new IngestValidationException($"Labels[{i}].ThumbnailPng", "ThumbnailPng is not a PNG image.");
         }
@@ -134,9 +147,9 @@ public sealed class JobIngestService(PrintHistoryDbContext db, TimeProvider cloc
                 await db.SaveChangesAsync(ct);
                 return byName;
             }
-            catch (DbUpdateException ex) when (IsUniqueViolation(ex) && attempt == 0)
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex) && attempt < PrinterAttempts - 1)
             {
-                // Two jobs introduced the same printer at once; read again and reuse the winner's row.
+                // Another job introduced one of these printers first; read again and reuse its row.
                 db.ChangeTracker.Clear();
             }
         }

@@ -140,6 +140,20 @@ public sealed class IngestTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(0, await api.WithDbAsync(db => db.Jobs.CountAsync()));
     }
 
+    [Theory]
+    [InlineData("""{"station":"PC","sourceName":"a.pdf","submittedAt":"2026-11-20T19:00:00Z","labels":[null]}""")]
+    [InlineData("""{"station":"PC","sourceName":"a.pdf","submittedAt":"2026-11-20T19:00:00Z","labels":[{"carrier":"UPS","printer":"P","status":99}]}""")]
+    [InlineData("""{"station":"PC","sourceName":"a.pdf","submittedAt":"2026-11-20T19:00:00Z","labels":[{"carrier":"UPS","printer":"P","kind":7}]}""")]
+    [InlineData("""{"station":"PC","sourceName":"a.pdf","submittedAt":"0001-01-01T00:00:00Z","labels":[{"carrier":"UPS","printer":"P"}]}""")]
+    public async Task Malformed_labels_and_impossible_dates_are_refused(string json)
+    {
+        var response = await api.Writer.PostAsync("api/jobs", new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(0, await api.WithDbAsync(db => db.Jobs.CountAsync()));
+        Assert.Equal(0, await api.WithDbAsync(db => db.Printers.CountAsync()));
+    }
+
     [Fact]
     public async Task A_thumbnail_comes_back_byte_for_byte()
     {

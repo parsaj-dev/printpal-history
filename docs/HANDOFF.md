@@ -3,7 +3,7 @@
 ## Card
 - Next: session 2 of 2: the Angular app in `web/`, deploy the API and the app somewhere free and live, browser tests, README with architecture and screenshots.
 - Needs him: nothing to start. The deploy may need him once (an Azure sign-in, or a yes to another free host).
-- Claims: merged #2
+- Claims: merged #2 · merged #3
 - Start: Opus high lean: Print history service, session 2 of 2. Work in /home/user/Programming/printpal-history (public repo parsaj-dev/printpal-history); read docs/HANDOFF.md there first, then README.md. Build the Angular front end in `web/` on the existing API (jobs, labels, printers, status, search and filters, stats), deploy API and app somewhere free and live with demo data only, add browser e2e tests to CI, and finish the README with the architecture and real screenshots. Rules: real only, demo data clearly marked, AI building mentioned plainly but small, scan for secrets before every push, merge your own PRs once checks pass. When it is live: `cx proj inbox PARSAJ-SITE add` a note for the site, `cx proj inbox RESUMES add` a line, mark the plan doc, and end with a handoff that names no Start: line.
 
 Written 2026-12-11, end of session 1.
@@ -18,7 +18,7 @@ final README are not started.
 - `main` holds everything; PR #2 merged with all three CI jobs green (tests on SQL Server,
   migrations plus container smoke test, gitleaks). No open PRs.
 - Observed locally before the merge: `./run-dotnet.sh format --verify-no-changes` clean,
-  `./run-dotnet.sh test` 34 passed, `docker compose up --build` served 166 demo jobs, and
+  `./run-dotnet.sh test` 38 passed (34 before #3), `docker compose up --build` served 166 demo jobs, and
   `printhistory-import` created 2 jobs then reported them as already there on a second run.
 - No gate is registered with `cx proj gate`; the gate is the two commands above.
 - Nothing is deployed. There is no Angular code.
@@ -80,6 +80,29 @@ final README are not started.
   up, run `printhistory-import --dry-run --db <file>` first.
 - PrintPal itself does not push to this API; the importer is the only bridge. A sync from the
   desktop app would be new work in the PrintPal repo.
+
+## Known limits, from a review of the ingest code (2026-12-11)
+
+Fixed in #3: null labels, undefined status or kind values, and dates before 2000 are refused.
+Not fixed, none of them reachable with demo data only:
+
+- Printers are saved before the job, in a separate save. A post that loses the idempotency race
+  can leave a printer with no labels, and two posts updating one printer at once can lose the
+  later `LastSeenAt`. One transaction through the execution strategy would close both.
+- A job sent without `clientJobId` can be stored twice if the connection drops after the commit
+  and EF retries. The importer always sends an id.
+- Printer names are matched ordinally in memory but by the database collation in SQL, so names
+  that differ only in width or accent can collide on the unique index and fail the post.
+- The importer names a job after its first row. If rows are appended to a group after it was
+  sent, or two history files share a station name, the later rows are answered with 200 and
+  dropped. Use one station name per history file.
+- A job of 500 labels with large thumbnails can pass the 32 MB request cap, and a long import
+  can hit the rate limit (240 a minute). The importer does not chunk or back off.
+- List responses run the count and the page as two queries, so a write in between can make
+  `totalCount` disagree with the page.
+- Two replicas starting with `Demo__SeedOnStartup` on an empty database can both seed; one fails.
+  Seed with the `seed-demo` command instead.
+- `copies` is summed as a 32-bit integer in the stats.
 
 ## Working rules
 
