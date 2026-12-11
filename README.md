@@ -5,8 +5,13 @@ a Windows app that finds, crops and prints shipping labels. PrintPal keeps its h
 SQLite file on the one PC it runs on. This service gives that history a home on a server: every
 job, the labels in it, the printers they went to, whether they printed, and search over all of it.
 
-ASP.NET Core 10, EF Core 10, SQL Server. An Angular front end on top of this API is the next part
-and is not in the repository yet.
+An ASP.NET Core 10 API on SQL Server (EF Core 10), and an Angular 22 web app for browsing it.
+
+**Live demo: [kind-water-00f17591e.4.azurestaticapps.net](https://kind-water-00f17591e.4.azurestaticapps.net)** (demo data only, see
+[below](#the-demo-data-is-made-up)). It runs on free hosting that sleeps when idle, so the first
+page can take up to a minute to wake; the app says so while it waits.
+
+![Overview: counts, labels per day, by carrier and by printer](docs/screenshots/overview.png)
 
 ## What it does
 
@@ -18,6 +23,8 @@ and is not in the repository yet.
   totals and first/last seen dates.
 - **Counts.** Totals, labels per carrier, per printer and per day, for any filter, with days cut
   in the caller's time zone.
+- **Shows it in a browser.** The web app has an overview with a per-day chart, label and job
+  lists with search and filters, a page per label with its preview, and the printers.
 - **Imports from the desktop app.** `printhistory-import` reads PrintPal's `history.db` and sends
   it over. It can be run again at any time without creating duplicates.
 
@@ -33,7 +40,11 @@ flowchart LR
     subgraph Server
         API[PrintHistory.Api<br/>ASP.NET Core] -->|EF Core| SQL[(SQL Server)]
     end
-    WEB[Web app<br/>Angular, next] -->|GET, public| API
+    subgraph Browser
+        WEB[Web app<br/>Angular]
+    end
+    WEB -->|GET, public, CORS| API
+    STATIC[Static host] -.->|serves the built app<br/>and config.json| WEB
 ```
 
 | Project | What it is |
@@ -41,7 +52,37 @@ flowchart LR
 | `src/PrintHistory.Api` | The API: controllers, EF Core model and migrations, ingest, demo seeder |
 | `src/PrintHistory.Contracts` | Request and response types, shared by the API and the importer |
 | `src/PrintHistory.Importer` | `printhistory-import`, the console tool that reads PrintPal's SQLite history |
+| `web` | The Angular app. It only reads; it has no server side of its own |
 | `tests/PrintHistory.Tests` | xUnit tests; the API ones run over HTTP against SQL Server in a container |
+| `web/e2e` | Playwright browser tests of the app against the real API |
+| `deploy` | The scripts that set up and update the hosting |
+
+## The web app
+
+| | |
+|---|---|
+| ![Label list filtered to one carrier](docs/screenshots/labels.png) | ![One label with its preview](docs/screenshots/label.png) |
+| ![A job that partly failed, with its labels](docs/screenshots/job.png) | |
+
+- **The address bar is the state.** Search, filters, order and page live in the query string, so
+  any view can be reloaded, bookmarked or sent to someone, and Back works.
+- **Signals throughout.** No zone.js and no state library: each page is a resource keyed on the
+  route, and the last result stays on screen, dimmed, while the next one loads.
+- **One build for every environment.** The API address comes from `config.json`, fetched at
+  start. The deploy writes that one file; nothing is compiled in.
+- **Honest about a slow server.** Requests that fail because the host is still starting are
+  retried, a notice appears after four seconds of waiting, and a failed load offers another try.
+- **Says when it is a demo.** A banner shows whenever the newest job is demo data, and demo
+  records carry a tag.
+- No UI library and no chart library: the chart is a small SVG component, and the whole app is
+  about 83 kB over the wire.
+
+```bash
+docker compose up --build          # the API with demo data on :8080 (see Run it)
+cd web
+npm ci
+npm start                          # http://localhost:4200
+```
 
 ## Data model
 
@@ -112,6 +153,7 @@ dotnet run --project src/PrintHistory.Api -- clear-demo   # remove it again
 | `Cors__AllowedOrigins__0`, `__1`, ... | Origins allowed to read from a browser | none |
 | `Database__MigrateOnStartup` | Apply migrations when the API starts | `false` |
 | `Demo__SeedOnStartup` | Seed demo data after migrating on start | `false` |
+| `Demo__RefreshWhenStale` | Rebuild existing demo data when its dates have fallen behind today | `false` |
 | `RateLimit__PermitsPerMinute` | Requests per client address per minute | `240` |
 
 ### Migrations
@@ -129,6 +171,10 @@ None of it is real: no real shipments, customers, printers or volumes. Every dem
 `isDemo: true` in the API, a station named `DEMO-...`, printers named `Demo ...`, a file name
 starting with `demo-`, and tracking numbers that are random digits. The previews are drawings
 that only look like a label. `clear-demo` removes all of it and leaves real rows alone.
+
+The live demo holds nothing but this data, and nobody can write to it: it has no ingest key.
+Demo dates are counted back from the day of seeding, so with `Demo__RefreshWhenStale` the API
+rebuilds the demo when it starts on a later day, in one transaction, touching demo rows only.
 
 ## Importing from PrintPal
 
@@ -148,21 +194,61 @@ also accepts `Failed` labels with an error, for a client that reports them.
 ## Tests
 
 ```bash
-dotnet test
+dotnet test                        # API and importer, needs Docker
+cd web
+npm test                           # unit tests
+npm run e2e                        # browser tests, needs the API on :8080 (docker compose up)
 ```
 
-38 tests. The API tests start SQL Server 2022 with Testcontainers, apply the real migrations and
+**API: 39 tests.** They start SQL Server 2022 with Testcontainers, apply the real migrations and
 call the API over HTTP, so queries, indexes and constraints are tested on the engine they run on.
 They cover ingest and its validation, idempotent and concurrent posts, every filter, paging,
-stats, thumbnails, the demo seeder, and the importer end to end from a SQLite file in PrintPal's
-schema to rows in SQL Server.
+stats, thumbnails, the demo seeder and its refresh, and the importer end to end from a SQLite
+file in PrintPal's schema to rows in SQL Server.
+
+**Web: 17 unit tests and 16 browser tests.** The browser tests (Playwright) use no mocks for the
+normal paths: the real app, the real API, SQL Server, demo data. They cover the overview and its
+periods, filtering and its survival of a reload, search by tracking number, paging, previews,
+job and label pages, printers, and what the app does when the server errors, is still starting,
+or has no such record.
 
 The importer has not yet been run against a history file from a real PrintPal install; its test
 file is built from the schema in PrintPal's `history.py`.
 
-CI (GitHub Actions) runs the tests, checks formatting, checks the model and migrations agree,
-applies the migrations to a fresh SQL Server with the EF tools, builds the container image, runs
-it against that database, and scans the git history for secrets.
+CI (GitHub Actions) runs all of the above on every pull request, checks formatting, checks the
+model and migrations agree, applies the migrations to a fresh SQL Server with the EF tools,
+builds the container image and runs it, and scans the git history for secrets. After a merge
+that touches `web/`, a second workflow publishes the app and runs the same browser tests against
+the live site.
+
+## Hosting
+
+The live demo runs on Azure's free tiers and costs nothing.
+
+```mermaid
+flowchart LR
+    GH[GitHub Actions] -->|publishes the built app| SWA
+    U((Browser)) --> SWA[Static Web Apps<br/>Free plan]
+    U -->|GET /api| APP[App Service<br/>F1 Free plan, Linux]
+    APP -->|managed identity,<br/>no password| SQLDB[(Azure SQL Database<br/>free offer, serverless)]
+```
+
+| Piece | Where | Notes |
+|---|---|---|
+| Web app | Static Web Apps, Free | Published by `.github/workflows/deploy-web.yml`. Sends a content security policy and falls back to `index.html` for app routes |
+| API | App Service, F1 | Published with `deploy/deploy-api.sh`. Unloads when idle |
+| Database | Azure SQL Database free offer | Serverless, pauses when idle. Set to stay paused for the rest of the month if the free allowance runs out, rather than bill |
+
+- **No passwords or connection secrets.** The SQL server accepts Microsoft Entra sign-ins only.
+  The API signs in with its managed identity and holds `db_datareader` and `db_datawriter`,
+  nothing more; migrations are applied by an administrator, not by the running API.
+- **Read-only to the world.** No ingest key is set, CORS allows `GET` from the web app's origin
+  only, and requests are rate limited per client address (forwarded headers are on, so that is
+  the visitor's address and not the platform's proxy).
+- **Sleeping is the trade.** After a quiet spell the first request wakes the API and then the
+  database. EF Core's retries cover the database resuming, and the web app covers the rest.
+
+`deploy/setup-azure.sh` is the whole setup, start to finish. API: [printpal-history-api.azurewebsites.net/openapi/v1.json](https://printpal-history-api.azurewebsites.net/openapi/v1.json).
 
 ## Notes
 
