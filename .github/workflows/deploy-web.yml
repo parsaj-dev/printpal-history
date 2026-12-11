@@ -1,0 +1,74 @@
+name: Deploy web app
+
+# Builds the Angular app and publishes it to Azure Static Web Apps, then runs the browser
+# tests against the live site. The API is deployed separately (see deploy/deploy-api.sh).
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/deploy-web.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, publish, check the live site
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # The build is the same everywhere; only this file says which API to talk to.
+      - name: Point the app at the live API
+        run: printf '{\n  "apiBaseUrl": "%s"\n}\n' "$API_BASE_URL" > dist/web/browser/config.json
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+
+      - name: Publish to Azure Static Web Apps
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          action: upload
+          app_location: web/dist/web/browser
+          skip_app_build: true
+          skip_api_build: true
+
+      - name: Install the browser
+        run: npx playwright install --with-deps chromium
+
+      # The first request may have to wake the API and its database.
+      - name: Wake the API
+        run: curl -fsS --retry 6 --retry-delay 10 --retry-all-errors --max-time 120 "$API_BASE_URL/health/ready"
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+
+      - name: Browser tests against the live site
+        run: npm run e2e
+        env:
+          E2E_BASE_URL: ${{ vars.WEB_BASE_URL }}
+          E2E_API_URL: ${{ vars.API_BASE_URL }}
+
+      - name: Upload the browser test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-live
+          path: web/playwright-report

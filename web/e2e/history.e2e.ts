@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const API = 'http://localhost:8080';
+const API = process.env['E2E_API_URL'] ?? 'http://localhost:8080';
 
 /** The number at the start of "1–25 of 268 labels" style text, after "of". */
 async function total(page: import('@playwright/test').Page): Promise<number> {
