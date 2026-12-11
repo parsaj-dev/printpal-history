@@ -30,6 +30,8 @@ services:
       Database__MigrateOnStartup: "true"
       Demo__SeedOnStartup: "true"
       Cors__AllowedOrigins__0: http://localhost:4200
+      # Roomy on purpose: the browser tests load a few hundred label previews in seconds.
+      RateLimit__PermitsPerMinute: "5000"
     ports:
       - "127.0.0.1:8080:8080"
 
