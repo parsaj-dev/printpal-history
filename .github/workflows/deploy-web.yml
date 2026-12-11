@@ -38,7 +38,9 @@ jobs:
 
       # The build is the same everywhere; only this file says which API to talk to.
       - name: Point the app at the live API
-        run: printf '{\n  "apiBaseUrl": "%s"\n}\n' "$API_BASE_URL" > dist/web/browser/config.json
+        run: |
+          printf '{\n  "apiBaseUrl": "%s"\n}\n' "$API_BASE_URL" > dist/web/browser/config.json
+          cat dist/web/browser/config.json
         env:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
 
