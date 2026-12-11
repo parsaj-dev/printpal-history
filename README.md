@@ -151,7 +151,7 @@ also accepts `Failed` labels with an error, for a client that reports them.
 dotnet test
 ```
 
-34 tests. The API tests start SQL Server 2022 with Testcontainers, apply the real migrations and
+38 tests. The API tests start SQL Server 2022 with Testcontainers, apply the real migrations and
 call the API over HTTP, so queries, indexes and constraints are tested on the engine they run on.
 They cover ingest and its validation, idempotent and concurrent posts, every filter, paging,
 stats, thumbnails, the demo seeder, and the importer end to end from a SQLite file in PrintPal's
