@@ -22,6 +22,8 @@ builder.Services.AddDbContext<PrintHistoryDbContext>(options =>
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<JobIngestService>();
 builder.Services.AddScoped<DemoSeeder>();
+if (builder.Configuration.GetValue("Demo:RefreshWhenStale", false) && args.Length == 0)
+    builder.Services.AddHostedService<DemoRefresher>();
 
 builder.Services
     .AddControllers()

@@ -51,6 +51,34 @@ public sealed class DemoSeeder(PrintHistoryDbContext db, TimeProvider clock)
         return removed;
     }
 
+    /// <summary>
+    /// Demo dates are counted back from the day of seeding, so a demo left running drifts into
+    /// the past. This rebuilds it when today's demo would differ from what is stored. It does
+    /// nothing when there is no demo data, and never touches a job that is not demo data.
+    /// Returns how many jobs were written; 0 when the stored demo is current.
+    /// </summary>
+    public async Task<int> RefreshIfStaleAsync(CancellationToken ct = default)
+    {
+        var stored = await db.Jobs.Where(j => j.IsDemo).MaxAsync(j => (DateTime?)j.SubmittedAt, ct);
+        if (stored is null) return 0;
+
+        var now = clock.GetUtcNow().UtcDateTime;
+        if (stored == Build(now).Max(j => j.SubmittedAt)) return 0;
+
+        // One transaction, so a reader sees the old demo or the new one, never the gap between.
+        return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            await ClearAsync(ct);
+            var jobs = Build(now);
+            db.Jobs.AddRange(jobs);
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return jobs.Count;
+        });
+    }
+
     internal static List<PrintJob> Build(DateTime nowUtc)
     {
         var rng = new Random(Seed);
