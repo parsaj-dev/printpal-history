@@ -3,20 +3,29 @@
 ## Card
 - Next: nothing scheduled. The print history service is built, live and documented; the two-session plan is finished.
 - Needs him: one thing with a date. The Azure subscription is a free account opened 2026-12-10. Free accounts are disabled after 30 days unless upgraded to pay-as-you-go, so upgrade it before about 2027-01-09 or the live demo stops. Everything here stays on free tiers after the upgrade.
-- Claims: merged #4 · merged #5 · merged #6 · merged #7
+- Claims: recreated parsaj-dev/printpal-history from main · deploy-web run 48829761837 passed (live browser tests) · CI run on main passed
 
-Written 2026-12-11, end of session 2 of 2.
+Written 2026-12-11, end of session 2 of 2. Updated the same day after the repository was recreated.
 
 ## Where things stand (2026-12-11)
 
 - Live: https://kind-water-00f17591e.4.azurestaticapps.net (web) and
   https://printpal-history-api.azurewebsites.net (API). Demo data only, 155 jobs.
-- `main` holds everything. PRs #4 (web app and its tests), #5 (deploy, demo refresh, README),
-  #6 (a YAML fix in the deploy workflow) and #7 (filter layout, screenshots, this file) are merged.
+- `main` holds everything. The work went in through pull requests #2 to #7 of the first
+  repository; the "Merge pull request #N" commits on `main` are their record.
+- **The GitHub repository was deleted and recreated on 2026-12-11**, same name, from `main`
+  only (same commits, tip 8793a10). Reason: an orphaned commit under the old pull request 1
+  carried a personal email address, and GitHub keeps such commits for as long as the repository
+  lives. The old pull requests, their CI logs and the merged feature branches are gone; numbers
+  in merge commits point at nothing now, and new pull requests start again from 1.
+  Restored: description, public visibility, the `AZURE_STATIC_WEB_APPS_API_TOKEN` secret (read
+  again from Azure), the `API_BASE_URL` and `WEB_BASE_URL` variables, default Actions settings.
+  There was nothing else to restore: no branch protection, topics, homepage, environments or
+  Azure federated credential, and the repository was not pinned on the profile.
 - Observed: CI green on each PR (API tests on SQL Server, migrations and container smoke test,
   web unit and browser tests, gitleaks). Locally `./run-dotnet.sh test` 39 passed, `npm test`
   17 passed, `npm run e2e` 16 passed. The deploy workflow published the web app and its 16
-  browser tests passed against the live site (run 48825036272 on 2026-12-11).
+  browser tests passed against the live site (from the recreated repository: run 48829761837 on 2026-12-11).
 - No gate is registered with `cx proj gate`.
 
 ## What is deployed, and how
