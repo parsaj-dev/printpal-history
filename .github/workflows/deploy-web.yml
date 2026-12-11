@@ -51,7 +51,6 @@ jobs:
           action: upload
           app_location: web/dist/web/browser
           skip_app_build: true
-          skip_api_build: true
 
       - name: Install the browser
         run: npx playwright install --with-deps chromium
