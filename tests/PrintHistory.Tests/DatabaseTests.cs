@@ -66,4 +66,39 @@ public sealed class DatabaseTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal([real.Id], left.Items.Select(j => j.Id));
         Assert.Equal(["Test Thermal"], (await api.GetAsync<List<PrinterDto>>("api/printers")).Select(p => p.Name));
     }
+
+    [Fact]
+    public async Task Stale_demo_data_is_rebuilt_for_today_and_real_jobs_are_left_alone()
+    {
+        var day = new DateTimeOffset(2026, 12, 11, 15, 0, 0, TimeSpan.Zero);
+        var real = await api.PostJobAsync(Sample.Job());
+        using var scope = api.Scope();
+        var db = scope.ServiceProvider.GetRequiredService<PrintHistoryDbContext>();
+
+        Assert.Equal(0, await new DemoSeeder(db, new FixedClock(day)).RefreshIfStaleAsync());   // no demo: nothing to refresh
+
+        var seeded = await new DemoSeeder(db, new FixedClock(day)).SeedAsync();
+        Assert.Equal(0, await new DemoSeeder(db, new FixedClock(day.AddHours(5))).RefreshIfStaleAsync());   // same day: current
+
+        var later = new DemoSeeder(db, new FixedClock(day.AddDays(3)));
+        var rebuilt = await later.RefreshIfStaleAsync();
+        Assert.True(rebuilt > 50);
+        Assert.Equal(0, await later.RefreshIfStaleAsync());
+
+        var demo = await api.GetAsync<PagedResponse<JobSummary>>("api/jobs?q=demo&pageSize=200");
+        Assert.Equal(rebuilt, demo.TotalCount);
+        Assert.Equal(day.AddDays(2).Date, demo.Items.Max(j => j.SubmittedAt).Date);
+        Assert.True(demo.Items.Min(j => j.SubmittedAt) >= day.AddDays(3 - DemoSeeder.Days).Date);
+
+        Assert.Equal(rebuilt, await later.ClearAsync());
+        var left = await api.GetAsync<PagedResponse<JobSummary>>("api/jobs?pageSize=200");
+        Assert.Contains(real.Id, left.Items.Select(j => j.Id));
+        Assert.DoesNotContain(left.Items, j => j.IsDemo);
+        Assert.True(seeded > 50);
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
 }
