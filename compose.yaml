@@ -1,0 +1,37 @@
+# Local stack: SQL Server and the API, with demo data.
+#   cp .env.example .env   (then set the two values)
+#   docker compose up --build
+# The API is then at http://localhost:8080 (try /api/stats/summary).
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set MSSQL_SA_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:14333:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  api:
+    build: .
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__PrintHistory: Server=sqlserver;Database=PrintHistory;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True
+      Ingest__ApiKey: ${INGEST_API_KEY:?set INGEST_API_KEY in .env}
+      Database__MigrateOnStartup: "true"
+      Demo__SeedOnStartup: "true"
+      Cors__AllowedOrigins__0: http://localhost:4200
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  sqlserver-data:

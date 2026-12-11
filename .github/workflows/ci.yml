@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (real SQL Server)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Formatting
+        run: dotnet format --no-restore --verify-no-changes
+
+      - name: Build
+        run: dotnet build -c Release --no-restore
+
+      # The tests start SQL Server in a container (Testcontainers) and run the real migrations on it.
+      - name: Test
+        run: dotnet test -c Release --no-build --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults/*.trx
+
+  database:
+    name: Migrations and container smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore && dotnet tool restore
+
+      - name: Model and migrations agree
+        run: dotnet ef migrations has-pending-model-changes --project src/PrintHistory.Api
+
+      - name: Start SQL Server
+        run: |
+          # A throwaway password for a throwaway container; nothing is stored.
+          SA_PASSWORD="Ci-$(openssl rand -hex 12)"
+          echo "::add-mask::$SA_PASSWORD"
+          echo "SA_PASSWORD=$SA_PASSWORD" >> "$GITHUB_ENV"
+          docker network create ci
+          docker run -d --name sqlserver --network ci -p 1433:1433 \
+            -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD="$SA_PASSWORD" \
+            mcr.microsoft.com/mssql/server:2022-latest
+          for i in $(seq 1 60); do
+            docker exec sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$SA_PASSWORD" -Q "SELECT 1" -b >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs sqlserver; exit 1
+
+      - name: Apply migrations with the EF tools
+        env:
+          ConnectionStrings__PrintHistory: Server=localhost;Database=PrintHistory;User Id=sa;Password=${{ env.SA_PASSWORD }};TrustServerCertificate=True
+        run: dotnet ef database update --project src/PrintHistory.Api
+
+      - name: Write the idempotent SQL script
+        run: dotnet ef migrations script --idempotent --project src/PrintHistory.Api -o artifacts/migrate.sql
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: migrate-sql
+          path: artifacts/migrate.sql
+
+      - name: Build the API image
+        run: docker build -t printpal-history-api:ci .
+
+      - name: Run the image against SQL Server
+        run: |
+          CONN="Server=sqlserver;Database=PrintHistory;User Id=sa;Password=$SA_PASSWORD;TrustServerCertificate=True"
+          docker run --rm --network ci -e ConnectionStrings__PrintHistory="$CONN" printpal-history-api:ci seed-demo
+          docker run -d --name api --network ci -p 8080:8080 -e ConnectionStrings__PrintHistory="$CONN" printpal-history-api:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8080/health/ready >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://localhost:8080/health/ready
+          curl -fsS "http://localhost:8080/api/stats/summary" | tee stats.json
+          test "$(jq .labels stats.json)" -gt 50
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/api/jobs -H 'Content-Type: application/json' -d '{}')" = 401
+
+      - name: API logs
+        if: failure()
+        run: docker logs api || true
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks over the full history
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest git /repo --redact --verbose
